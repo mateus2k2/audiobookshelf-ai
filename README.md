@@ -20,6 +20,9 @@ AdSleuth transcribes podcast audio (local Whisper or remote OpenAI Whisper API),
 - Dual language support
 - Rename git repo 
 - https://github.com/mateus2k2/PodBreak
+- What if you downloaded episodes from 2+ different geolocations, compared the transcripts (or audio content) and only kept what was common between them? With these dynamic ads, I assume they serve different ads based on the client's presumed geolocation, based on IP. If you used a VPN or multiple instances to download episodes from different countries, I would bet you'd reliably get different ads.
+
+
 
 jdbc:sqlite:file:\\wsl$\Ubuntu\home\mateus\WSL\PROJETOS\audiobookshelf\audiobookshelf-ai\src\instance\sqlite3.db?nolock=1
 jdbc:sqlite:file:\\wsl$\Ubuntu\home\mateus\WSL\PROJETOS\audiobookshelf\audiobookshelf-web\config\absdatabase.sqlite?nolock=1
@@ -34,3 +37,6 @@ flask --app ./src/main.py db upgrade
 QUANDO CRIAR A BASE DE DADOS PELO DEV CONTAINER ELE CRIA COM ROOT TEM Q AJUSTAR A PERMISSÃO DO ARQUIVO PARA EDITAR NO DBEAVER
 sudo chown mateus:mateus /home/mateus/WSL/PROJETOS/whisper/src/instance/sqlite3.db
 chmod 664 /home/mateus/WSL/PROJETOS/whisper/src/instance/sqlite3.db
+
+https://github.com/souzatharsis/podcastfy
+https://github.com/podly-pure-podcasts/podly_pure_podcasts

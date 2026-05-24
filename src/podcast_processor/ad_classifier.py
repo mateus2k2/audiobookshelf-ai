@@ -149,8 +149,6 @@ class AdClassifier:
         ]
 
         return user_prompt_template.render(
-            podcast_title=post.title,
-            podcast_topic=post.description if post.description else "",
             transcript=transcript_excerpt_for_prompt(
                 segments=temp_pydantic_segments_for_prompt,
                 includes_start=(start_idx == 0),

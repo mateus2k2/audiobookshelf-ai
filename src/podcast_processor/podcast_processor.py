@@ -78,7 +78,7 @@ class PodcastProcessor:
             raise ProcessorException("Processing job in progress")
 
         try:
-            self.logger.info(f"Processing podcast: '{post.title}' started")
+            self.logger.info(f"Processing podcast: post_id={post.id} started")
 
             # Step 1: Transcribe audio
             transcript_segments = self.transcription_manager.transcribe(post)

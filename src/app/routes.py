@@ -43,17 +43,16 @@ def process():
     database_session = db.session
     request_data = request.get_json()
 
-    title = request_data["title"]
-    rss_feed_url = request_data["rss_feed_url"]
+    file_path = request_data["file_path"]
 
     # Check if already processed
     existing_post = (
         database_session.query(Post)
-        .filter(Post.title == title, Post.rss_feed_url == rss_feed_url)
+        .filter(Post.unprocessed_audio_path == file_path)
         .first()
     )
     if existing_post:
-        logging.info(f"Post '{title}' already processed, returning existing.")
+        logging.info(f"Post for '{file_path}' already processed, returning existing.")
         existing_task = (
             database_session.query(Task)
             .filter(Task.post_id == existing_post.id)
@@ -68,10 +67,8 @@ def process():
 
     post = Post(
         guid=str(uuid.uuid4()),
-        title=title,
-        unprocessed_audio_path=request_data["file_path"],
+        unprocessed_audio_path=file_path,
         language=request_data["language"],
-        rss_feed_url=rss_feed_url,
     )
     database_session.add(post)
     database_session.flush()  # get post.id before creating task

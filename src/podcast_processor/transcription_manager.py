@@ -60,13 +60,10 @@ class TranscriptionManager:
         """Checks for existing successful transcription and returns segments if valid."""
         existing_whisper_call = (
             ModelCall.query
-            .join(Post)
             .filter(
-                Post.title == post.title,
-                Post.rss_feed_url == post.rss_feed_url,
+                ModelCall.post_id == post.id,
                 ModelCall.status == "success"
             )
-            .options(joinedload(ModelCall.post))
             .first()
         )
         # existing_whisper_call = (

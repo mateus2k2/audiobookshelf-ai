@@ -7,11 +7,8 @@ from app import db
 class Post(db.Model):  # type: ignore[name-defined, misc]
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     guid = db.Column(db.Text, unique=True, nullable=False)
-    title = db.Column(db.Text, nullable=False)
     unprocessed_audio_path = db.Column(db.Text)
-    description = db.Column(db.Text)
     language = db.Column(db.Text)
-    rss_feed_url = db.Column(db.Text, nullable=False)
 
     segments = db.relationship(
         "TranscriptSegment",
