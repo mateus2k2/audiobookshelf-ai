@@ -4,7 +4,7 @@ import os
 from typing import Dict, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, field_validator
 
 
 class LanguagePromptConfig(BaseModel):
@@ -17,6 +17,13 @@ class ProcessingConfig(BaseModel):
     user_prompt_template_path: str
     num_segments_to_input_to_prompt: int
     language_prompts: Optional[Dict[str, LanguagePromptConfig]] = None
+
+    @field_validator("system_prompt_path", "user_prompt_template_path")
+    @classmethod
+    def path_must_exist(cls, v: str) -> str:
+        if not os.path.isfile(v):
+            raise ValueError(f"Prompt file not found: {v}")
+        return v
 
     def resolve_system_prompt_path(self, language: Optional[str]) -> str:
         if language and self.language_prompts:
@@ -170,7 +177,7 @@ def get_config_from_str(config_str: str) -> Config:
     # translate old open ai values to agnostic values for backwards compatibility
     if "llm_api_key" not in config_dict and "openai_api_key" in config_dict:
         config_dict["llm_api_key"] = config_dict["openai_api_key"]
-    if "openai_model" not in config_dict and "openai_model" in config_dict:
-        config_dict["openai_model"] = config_dict["openai_model"]
+    if "openai_model" not in config_dict and "llm_model" in config_dict:
+        config_dict["openai_model"] = config_dict["llm_model"]
 
     return Config(**config_dict)

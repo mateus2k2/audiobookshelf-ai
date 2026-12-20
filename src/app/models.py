@@ -1,7 +1,7 @@
-import os
 from datetime import datetime
 
 from app import db
+from app.enums import ModelCallStatus, TaskStatus
 
 
 class Post(db.Model):  # type: ignore[name-defined, misc]
@@ -11,35 +11,32 @@ class Post(db.Model):  # type: ignore[name-defined, misc]
     unprocessed_audio_path = db.Column(db.Text)
     description = db.Column(db.Text)
     language = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     segments = db.relationship(
         "TranscriptSegment",
         backref="post",
         lazy="dynamic",
         order_by="TranscriptSegment.sequence_num",
+        cascade="all, delete-orphan",
     )
-
-    def audio_len_bytes(self) -> int:
-        audio_len_bytes = 0
-        if self.processed_audio_path is not None and os.path.isfile(
-            self.processed_audio_path
-        ):
-            audio_len_bytes = os.path.getsize(self.processed_audio_path)
-
-        return audio_len_bytes
 
 
 class TranscriptSegment(db.Model):  # type: ignore[name-defined, misc]
     __tablename__ = "transcript_segment"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    post_id = db.Column(db.Integer, db.ForeignKey("post.id"), nullable=False)
+    post_id = db.Column(db.Integer, db.ForeignKey("post.id", ondelete="CASCADE"), nullable=False)
     sequence_num = db.Column(db.Integer, nullable=False)
     start_time = db.Column(db.Float, nullable=False)
     end_time = db.Column(db.Float, nullable=False)
     text = db.Column(db.Text, nullable=False)
 
     identifications = db.relationship(
-        "Identification", backref="transcript_segment", lazy="dynamic"
+        "Identification",
+        backref="transcript_segment",
+        lazy="dynamic",
+        cascade="all, delete-orphan",
     )
 
     __table_args__ = (
@@ -58,7 +55,7 @@ class TranscriptSegment(db.Model):  # type: ignore[name-defined, misc]
 class ModelCall(db.Model):  # type: ignore[name-defined, misc]
     __tablename__ = "model_call"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    post_id = db.Column(db.Integer, db.ForeignKey("post.id"), nullable=False)
+    post_id = db.Column(db.Integer, db.ForeignKey("post.id", ondelete="CASCADE"), nullable=False)
 
     first_segment_sequence_num = db.Column(db.Integer, nullable=False)
     last_segment_sequence_num = db.Column(db.Integer, nullable=False)
@@ -67,12 +64,15 @@ class ModelCall(db.Model):  # type: ignore[name-defined, misc]
     prompt = db.Column(db.Text, nullable=False)
     response = db.Column(db.Text, nullable=True)
     timestamp = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    status = db.Column(db.String, nullable=False, default="pending")
+    status = db.Column(db.String, nullable=False, default=ModelCallStatus.PENDING)
     error_message = db.Column(db.Text, nullable=True)
     retry_attempts = db.Column(db.Integer, nullable=False, default=0)
 
     identifications = db.relationship(
-        "Identification", backref="model_call", lazy="dynamic"
+        "Identification",
+        backref="model_call",
+        lazy="dynamic",
+        cascade="all, delete-orphan",
     )
     post = db.relationship("Post", backref=db.backref("model_calls", lazy="dynamic"))
 
@@ -95,10 +95,10 @@ class Identification(db.Model):  # type: ignore[name-defined, misc]
     __tablename__ = "identification"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     transcript_segment_id = db.Column(
-        db.Integer, db.ForeignKey("transcript_segment.id"), nullable=False
+        db.Integer, db.ForeignKey("transcript_segment.id", ondelete="CASCADE"), nullable=False
     )
     model_call_id = db.Column(
-        db.Integer, db.ForeignKey("model_call.id"), nullable=False
+        db.Integer, db.ForeignKey("model_call.id", ondelete="CASCADE"), nullable=False
     )
     confidence = db.Column(db.Float, nullable=True)
     label = db.Column(db.String, nullable=False)
@@ -114,19 +114,19 @@ class Identification(db.Model):  # type: ignore[name-defined, misc]
     )
 
     def __repr__(self) -> str:
-        # Ensure confidence is handled if None for f-string formatting
         confidence_str = (
             f"{self.confidence:.2f}" if self.confidence is not None else "N/A"
         )
         return f"<Identification {self.id} TS:{self.transcript_segment_id} MC:{self.model_call_id} L:{self.label} C:{confidence_str}>"
 
+
 class Task(db.Model):  # type: ignore[name-defined, misc]
     __tablename__ = "task"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    post_id = db.Column(db.Integer, db.ForeignKey("post.id"), nullable=True)
-    status = db.Column(db.String, nullable=True)
-    created_at = db.Column(db.DateTime, nullable=True, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=True, default=datetime.utcnow)
+    post_id = db.Column(db.Integer, db.ForeignKey("post.id", ondelete="CASCADE"), nullable=False)
+    status = db.Column(db.String, nullable=False, default=TaskStatus.PENDING)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     post = db.relationship("Post", backref=db.backref("tasks", lazy="dynamic"))
 

@@ -1,17 +1,29 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from flask import Blueprint, request, current_app, Flask
-from app.models import Post, Task, Identification, TranscriptSegment
-from app import db
 from datetime import datetime
-from app.processor import get_processor
-import uuid
-from typing import cast
+from typing import Optional, cast
+
+from flask import Blueprint, Flask, current_app, request
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import sessionmaker
+
+from app import config, db
+from app.enums import TaskStatus
+from app.models import Identification, Post, Task, TranscriptSegment
+from app.processor import get_processor
 
 main_bp = Blueprint("main", __name__)
 
-executor = ThreadPoolExecutor(max_workers=1)
+executor = ThreadPoolExecutor(max_workers=config.threads)
+
+
+class ProcessRequest(BaseModel):
+    title: str
+    guid: str
+    file_path: str
+    language: Optional[str] = None
+    description: Optional[str] = ""
+
 
 def process_post_async(post: Post, task: Task, app: Flask) -> None:
     with app.app_context():
@@ -25,11 +37,11 @@ def process_post_async(post: Post, task: Task, app: Flask) -> None:
 
             get_processor().process(post_in_thread, task_in_thread, blocking=True)
 
-            task_in_thread.status = "completed"
+            task_in_thread.status = TaskStatus.COMPLETED
             task_in_thread.updated_at = datetime.utcnow()
             thread_session.commit()
         except Exception as e:
-            task_in_thread.status = "failed"
+            task_in_thread.status = TaskStatus.FAILED
             task_in_thread.updated_at = datetime.utcnow()
             thread_session.commit()
             logging.error(f"Processing failed: {e}")
@@ -37,20 +49,18 @@ def process_post_async(post: Post, task: Task, app: Flask) -> None:
             thread_session.close()
 
 
-# route to register a post and process it
 @main_bp.route("/process", methods=["POST"])
 def process():
+    try:
+        req = ProcessRequest.model_validate(request.get_json(force=True) or {})
+    except ValidationError as e:
+        return {"error": e.errors()}, 400
+
     database_session = db.session
-    request_data = request.get_json()
 
-    title = request_data["title"]
-    guid = request_data["guid"]
-    description = request_data.get("description", "")
-
-    # Check if already processed
     existing_post = (
         database_session.query(Post)
-        .filter(Post.guid == guid)
+        .filter(Post.guid == req.guid)
         .first()
     )
     if existing_post:
@@ -63,8 +73,8 @@ def process():
 
         task_status = existing_task.status if existing_task else None
 
-        if task_status in ("completed", "pending"):
-            logging.info(f"Post '{title}' - {guid} has task with status '{task_status}', skipping.")
+        if task_status in (TaskStatus.COMPLETED, TaskStatus.PENDING):
+            logging.info(f"Post '{req.title}' - {req.guid} has task with status '{task_status}', skipping.")
             return {
                 "post_id": existing_post.id,
                 "task_id": existing_task.id,
@@ -72,11 +82,8 @@ def process():
                 "task_status": task_status,
             }
 
-        logging.info(f"Post '{title}' - {guid} has task with status '{task_status}', retrying.")
-        task = Task(
-            status="pending",
-            post_id=existing_post.id,
-        )
+        logging.info(f"Post '{req.title}' - {req.guid} has task with status '{task_status}', retrying.")
+        task = Task(status=TaskStatus.PENDING, post_id=existing_post.id)
         database_session.add(task)
         database_session.commit()
 
@@ -87,23 +94,20 @@ def process():
             "post_id": existing_post.id,
             "task_id": task.id,
             "already_processed": False,
-            "task_status": "pending",
+            "task_status": TaskStatus.PENDING,
         }
 
     post = Post(
-        guid=guid,
-        title=title,
-        description=description,
-        unprocessed_audio_path=request_data["file_path"],
-        language=request_data["language"],
+        guid=req.guid,
+        title=req.title,
+        description=req.description,
+        unprocessed_audio_path=req.file_path,
+        language=req.language,
     )
     database_session.add(post)
-    database_session.flush()  # get post.id before creating task
+    database_session.flush()
 
-    task = Task(
-        status="pending",
-        post_id=post.id,
-    )
+    task = Task(status=TaskStatus.PENDING, post_id=post.id)
     database_session.add(task)
     database_session.commit()
 
@@ -116,18 +120,34 @@ def process():
         "already_processed": False,
     }
 
+
 @main_bp.route("/identifications/<int:post_id>", methods=["GET"])
-def identifications(post_id: str):
-    identifications = TranscriptSegment.query.join(Identification).filter(TranscriptSegment.post_id == post_id).all()
-    result = []
-    for segment in identifications:
-        segment_dict = {
-            "id": segment.id,
-            "post_id": segment.post_id,
-            "sequence_num": segment.sequence_num,
-            "start_time": segment.start_time,
-            "end_time": segment.end_time,
-            "text": segment.text,
+def identifications(post_id: int):
+    post = Post.query.get(post_id)
+    if not post:
+        return {"error": "Post not found"}, 404
+
+    limit = request.args.get("limit", 200, type=int)
+    offset = request.args.get("offset", 0, type=int)
+
+    segments = (
+        TranscriptSegment.query
+        .join(Identification)
+        .filter(TranscriptSegment.post_id == post_id)
+        .order_by(TranscriptSegment.sequence_num)
+        .limit(limit)
+        .offset(offset)
+        .all()
+    )
+
+    result = [
+        {
+            "id": seg.id,
+            "post_id": seg.post_id,
+            "sequence_num": seg.sequence_num,
+            "start_time": seg.start_time,
+            "end_time": seg.end_time,
+            "text": seg.text,
             "identifications": [
                 {
                     "id": ident.id,
@@ -135,14 +155,13 @@ def identifications(post_id: str):
                     "label": ident.label,
                     "confidence": ident.confidence,
                 }
-                for ident in segment.identifications
+                for ident in seg.identifications
             ],
         }
-        result.append(segment_dict)
+        for seg in segments
+    ]
 
-    return {
-        "identifications": result
-    }
+    return {"identifications": result, "limit": limit, "offset": offset}
 
 
 @main_bp.route("/task/<int:task_id>", methods=["GET"])

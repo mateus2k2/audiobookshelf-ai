@@ -13,32 +13,6 @@ from pydantic import BaseModel
 from podcast_processor.audio import split_audio
 from shared.config import GroqWhisperConfig, RemoteWhisperConfig
 
-def get_mock_result():
-    segments = {
-        "segments": [
-            {
-                "id": i,
-                "seek": 0,
-                "start": seg["start"],
-                "end": seg["end"],
-                "text": seg["text"],
-                "tokens": [1, 2, 3],
-                "temperature": 0.0,
-                "avg_logprob": -0.123,
-                "compression_ratio": 1.5,
-                "no_speech_prob": 0.01,
-            }
-            for i, seg in enumerate([
-                {"start": 2.765, "end": 7.493, "text": " Você está ouvindo Nerdcast, no Jovem Nerd."},
-                {"start": 14.813, "end": 16.315, "text": " Lambda, lambda, lambda, nerds!"},
-                {"start": 16.355, "end": 19.378, "text": "Aqui é o Alexandre Antônio do Jovem Nerd, de Animal Staking."},
-                {"start": 19.598, "end": 23.442, "text": "Aqui é a Catiúcha Barcelos, e eu espero não ter que enfrentar nenhum gorila."},
-                {"start": 23.642, "end": 28.006, "text": "Aqui é o Tucano, e nem que os 100 caras fossem 100 Shaquille O'Neal, não dava."},
-            ])
-        ]
-    }
-    return segments
-
 
 class Segment(BaseModel):
     start: float
@@ -118,11 +92,11 @@ class LocalWhisperTranscriber(Transcriber):
         self.logger.info("Using local whisper: %s", audio_file_path)
         model = whisper.load_model(self.whisper_model, self.device, compute_type=self.compute_type, download_root=self.model_path)
         self.logger.info("Beginning transcription")
+        lang_code = language.split("-")[0].lower() if language else None
         start = time.time()
-        result = get_mock_result()  
         audio = whisper.load_audio(audio_file_path)
-        result = model.transcribe(audio, batch_size=self.batch_size, language=language)
-        model_a, metadata = whisper.load_align_model(language_code=language, device=self.device)
+        result = model.transcribe(audio, batch_size=self.batch_size, language=lang_code)
+        model_a, metadata = whisper.load_align_model(language_code=lang_code, device=self.device)
         result = whisper.align(result["segments"], model_a, metadata, audio, self.device, return_char_alignments=False)
         end = time.time()
         elapsed = end - start

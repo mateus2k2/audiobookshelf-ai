@@ -12,9 +12,11 @@ def delete_failed_posts(session, older_than_hours: int) -> int:
 
     cutoff = datetime.utcnow() - timedelta(hours=older_than_hours)
 
+    from app.enums import TaskStatus
+
     failed_tasks = (
         session.query(Task)
-        .filter(Task.status == "failed", Task.updated_at <= cutoff)
+        .filter(Task.status == TaskStatus.FAILED, Task.updated_at <= cutoff)
         .all()
     )
 
@@ -22,7 +24,7 @@ def delete_failed_posts(session, older_than_hours: int) -> int:
 
     non_failed = (
         session.query(Task.post_id)
-        .filter(Task.post_id.in_(post_ids_with_failed), Task.status != "failed")
+        .filter(Task.post_id.in_(post_ids_with_failed), Task.status != TaskStatus.FAILED)
         .distinct()
         .all()
     )

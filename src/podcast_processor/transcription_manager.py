@@ -1,7 +1,9 @@
 import logging
+from datetime import datetime
 from typing import Any, List, Optional
 
 from app import db
+from app.enums import ModelCallStatus
 from app.models import ModelCall, Post, TranscriptSegment
 from shared.config import (
     Config,
@@ -63,7 +65,7 @@ class TranscriptionManager:
             .join(Post)
             .filter(
                 Post.guid == post.guid,
-                ModelCall.status == "success"
+                ModelCall.status == ModelCallStatus.SUCCESS
             )
             .options(joinedload(ModelCall.post))
             .first()
@@ -127,15 +129,34 @@ class TranscriptionManager:
         if existing_segments is not None:
             return existing_segments
 
-        # Create a new ModelCall record for this transcription attempt
-        current_whisper_call = ModelCall(
+        # Reuse a previous non-successful ModelCall for this post/model if one exists,
+        # since (post_id, first_segment_sequence_num, last_segment_sequence_num, model_name)
+        # is unique and a stale failed/pending row would otherwise collide with a new insert.
+        current_whisper_call = self.model_call_query.filter_by(
             post_id=post.id,
             model_name=self.transcriber.model_name,
-            first_segment_sequence_num=0,  # Placeholder, will be updated
-            last_segment_sequence_num=-1,  # Placeholder, indicates no segments yet
-            prompt="Whisper transcription job",  # Standardized prompt for Whisper calls
-            status="pending",
-        )
+            first_segment_sequence_num=0,
+            last_segment_sequence_num=-1,
+        ).first()
+
+        if current_whisper_call:
+            self.logger.info(
+                f"Reusing existing ModelCall {current_whisper_call.id} (status {current_whisper_call.status}) for post {post.id} retry."
+            )
+            current_whisper_call.status = ModelCallStatus.PENDING
+            current_whisper_call.error_message = None
+            current_whisper_call.response = None
+            current_whisper_call.timestamp = datetime.utcnow()
+            current_whisper_call.retry_attempts += 1
+        else:
+            current_whisper_call = ModelCall(
+                post_id=post.id,
+                model_name=self.transcriber.model_name,
+                first_segment_sequence_num=0,  # Placeholder, will be updated
+                last_segment_sequence_num=-1,  # Placeholder, indicates no segments yet
+                prompt="Whisper transcription job",  # Standardized prompt for Whisper calls
+                status=ModelCallStatus.PENDING,
+            )
         self.db_session.add(current_whisper_call)
         self.db_session.commit()  # Commit to get an ID for current_whisper_call if needed, and to mark it as pending
 
@@ -177,11 +198,11 @@ class TranscriptionManager:
                 current_whisper_call.response = (
                     f"{len(db_transcript_segments)} segments transcribed."
                 )
-                current_whisper_call.status = "success"
+                current_whisper_call.status = ModelCallStatus.SUCCESS
             else:
                 # No segments produced, still a form of success but note it.
                 current_whisper_call.response = "No segments produced by transcriber."
-                current_whisper_call.status = "success"
+                current_whisper_call.status = ModelCallStatus.SUCCESS
                 # first/last_segment_sequence_num remain 0/-1 as initialized
 
             self.db_session.commit()
@@ -203,7 +224,7 @@ class TranscriptionManager:
                 else None
             )
             if call_to_update:
-                call_to_update.status = "failed_permanent"
+                call_to_update.status = ModelCallStatus.FAILED_PERMANENT
                 call_to_update.error_message = str(e)
                 self.db_session.add(call_to_update)
                 self.db_session.commit()

@@ -9,6 +9,7 @@ from litellm.types.utils import Choices
 from pydantic import ValidationError
 
 from app import db
+from app.enums import ModelCallStatus
 from app.models import Identification, ModelCall, Post, TranscriptSegment
 from podcast_processor.model_output import (
     AdSegmentPredictionList,
@@ -122,12 +123,12 @@ class AdClassifier:
                 system_prompt=system_prompt,
             )
 
-        if model_call.status == "success" and model_call.response:
+        if model_call.status == ModelCallStatus.SUCCESS and model_call.response:
             self._process_successful_response(
                 model_call=model_call,
                 current_chunk_db_segments=current_chunk_db_segments,
             )
-        elif model_call.status != "success":
+        elif model_call.status != ModelCallStatus.SUCCESS:
             self.logger.info(
                 f"LLM call for ModelCall {model_call.id} was not successful (status: {model_call.status}). No identifications to process."
             )
@@ -183,8 +184,8 @@ class AdClassifier:
             self.logger.info(
                 f"Found existing ModelCall {model_call.id} (status: {model_call.status}) for post {post.id}, segments {first_seq_num}-{last_seq_num}."
             )
-            if model_call.status in ["pending", "failed_retries"]:
-                model_call.status = "pending"
+            if model_call.status in (ModelCallStatus.PENDING, ModelCallStatus.FAILED_RETRIES):
+                model_call.status = ModelCallStatus.PENDING
                 model_call.prompt = user_prompt_str
                 model_call.retry_attempts = 0
                 model_call.error_message = None
@@ -199,7 +200,7 @@ class AdClassifier:
                 last_segment_sequence_num=last_seq_num,
                 model_name=model,
                 prompt=user_prompt_str,
-                status="pending",
+                status=ModelCallStatus.PENDING,
             )
             self.db_session.add(model_call)
 
@@ -208,7 +209,7 @@ class AdClassifier:
 
     def _should_call_llm(self, model_call: ModelCall) -> bool:
         """Determine if an LLM call should be made."""
-        return model_call.status not in ("success", "failed_permanent")
+        return model_call.status not in (ModelCallStatus.SUCCESS, ModelCallStatus.FAILED_PERMANENT)
 
     def _perform_llm_call(self, *, model_call: ModelCall, system_prompt: str) -> None:
         """Perform the LLM call for classification."""
@@ -230,7 +231,7 @@ class AdClassifier:
         """Handle LLM call in test mode."""
         self.logger.info("Test mode: Simulating successful LLM call for classify.")
         model_call.response = AdSegmentPredictionList(ad_segments=[]).model_dump_json()
-        model_call.status = "success"
+        model_call.status = ModelCallStatus.SUCCESS
         model_call.error_message = None
         model_call.retry_attempts = 1
         self.db_session.add(model_call)
@@ -368,16 +369,31 @@ class AdClassifier:
             )
 
             try:
-                if model_call_obj.status != "pending":
-                    model_call_obj.status = "pending"
+                if model_call_obj.status != ModelCallStatus.PENDING:
+                    model_call_obj.status = ModelCallStatus.PENDING
 
                 # litellm._turn_on_debug()
+                # Force the "openai" custom provider when a base_url is configured so
+                # litellm hits our OpenAI-compatible proxy instead of auto-routing
+                # known model names (e.g. "claude-*") to the real provider's API.
+                model = model_call_obj.model_name
+                if self.config.openai_base_url and not model.startswith("openai/"):
+                    model = f"openai/{model}"
+
+                # Our proxy silently drops "system"-role messages instead of forwarding
+                # them to the backend, so fold the system prompt into the user message
+                # to guarantee it reaches the model.
+                combined_prompt = f"{system_prompt}\n\n{model_call_obj.prompt}"
+
                 response = litellm.completion(
-                    model=model_call_obj.model_name,
+                    model=model,
                     messages=[
-                        {"role": "user", "content": model_call_obj.prompt},
-                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": combined_prompt},
                     ],
+                    # the openai SDK requires a non-empty api_key to construct its client,
+                    # even against proxies that don't check it
+                    api_key=self.config.llm_api_key or "not-needed",
+                    base_url=self.config.openai_base_url,
                     max_tokens=self.config.openai_max_tokens,
                     timeout=self.config.openai_timeout,
                 )
@@ -391,7 +407,7 @@ class AdClassifier:
                 clean_and_parse_model_output(raw_response_content)
 
                 model_call_obj.response = raw_response_content
-                model_call_obj.status = "success"
+                model_call_obj.status = ModelCallStatus.SUCCESS
                 model_call_obj.error_message = None
                 self.db_session.add(model_call_obj)
                 self.db_session.commit()
@@ -415,7 +431,7 @@ class AdClassifier:
                         f"Non-retryable LLM error for ModelCall {model_call_obj.id} (attempt {current_attempt_num}): {e}",
                         exc_info=True,
                     )
-                    model_call_obj.status = "failed_permanent"
+                    model_call_obj.status = ModelCallStatus.FAILED_PERMANENT
                     model_call_obj.error_message = str(e)
                     self.db_session.add(model_call_obj)
                     self.db_session.commit()
@@ -462,7 +478,7 @@ class AdClassifier:
         self.logger.error(
             f"Failed to call model for ModelCall {model_call_obj.id} after {max_retries} attempts."
         )
-        model_call_obj.status = "failed_retries"
+        model_call_obj.status = ModelCallStatus.FAILED_RETRIES
         if last_error:
             model_call_obj.error_message = str(last_error)
         else:
